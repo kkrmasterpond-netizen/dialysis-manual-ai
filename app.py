@@ -3,6 +3,7 @@
 Run:  .venv/Scripts/python app.py   (serves http://127.0.0.1:8000)
 Expose with HTTPS via Cloudflare Tunnel (see README.md).
 """
+import asyncio
 import json
 import os
 import re
@@ -201,6 +202,11 @@ async def ask(request: Request, question: str = Form(""), devices: str = Form(""
         img_part = types.Part.from_bytes(data=data, mime_type=image.content_type or "image/jpeg")
     if not question and not img_part:
         raise HTTPException(400, "พิมพ์คำถามหรือแนบรูป")
+    # blocking AI + search work runs in a worker thread so health checks stay responsive
+    return await asyncio.to_thread(answer_question, question, devices, history, img_part)
+
+
+def answer_question(question, devices, history, img_part):
     chosen = [d for d in json.loads(devices or "[]") if d in searcher.devices]
     try:
         hist = json.loads(history)[-4:]
