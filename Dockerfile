@@ -10,7 +10,7 @@ ENV FASTEMBED_CACHE=/app/models \
 # bake the embedding model into the image for faster cold starts
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir='/app/models')"
 
-COPY app.py search.py ./
+COPY app.py search.py cases.py ./
 COPY static ./static
 RUN chown -R user:user /app
 USER user

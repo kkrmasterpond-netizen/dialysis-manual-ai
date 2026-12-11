@@ -6,3 +6,4 @@ __pycache__/
 *.txt
 !requirements.txt
 manifest.json
+cases/

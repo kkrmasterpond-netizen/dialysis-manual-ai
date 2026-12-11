@@ -21,7 +21,7 @@ E = {k: (v or "").strip() for k, v in dotenv_values(ROOT / ".env").items()}
 DATA_REPO = "pondv/dialysis-manual-data"
 GIT_URL = "https://github.com/kkrmasterpond-netizen/dialysis-manual-ai.git"
 SERVICE = "srv-dcdp2tq9lscs73fmes5g"
-CODE = ["app.py", "search.py", "static", "requirements.txt", "Dockerfile", ".gitignore",
+CODE = ["app.py", "search.py", "cases.py", "static", "requirements.txt", "Dockerfile", ".gitignore",
         "README.md", "ingest.py", "deploy.py", "start.py", "start.bat"]
 
 

@@ -19,6 +19,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.middleware.sessions import SessionMiddleware
 
+from cases import CaseStore
 from search import Searcher
 
 ROOT = Path(__file__).parent
@@ -45,6 +46,7 @@ def fetch_data():
 
 fetch_data()
 searcher = Searcher()
+cases = CaseStore(searcher.model)
 _client = None
 _model = None
 
@@ -77,15 +79,23 @@ def pick_model(client):
     return "gemini-2.5-flash"
 
 
-def call(contents, system, json_mode=False, temperature=0.2):
+EXHAUSTED = {}  # model -> time when it may be tried again
+
+
+def call(contents, system, json_mode=False, temperature=0.2, light=False):
     from google.genai import types, errors
     client, model = gemini()
     cfg = types.GenerateContentConfig(system_instruction=system, temperature=temperature,
                                       response_mime_type="application/json" if json_mode else None)
     fallback = [m.strip() for m in os.environ.get("GEMINI_FALLBACK", "").split(",") if m.strip()]
     chain = [model] + [m for m in fallback if m != model]
+    if light:  # simple steps (search planning, keywords) use the lite model first to save main-model quota
+        lite = [m.strip() for m in os.environ.get("GEMINI_LIGHT", "").split(",") if m.strip()]
+        chain = lite + [m for m in chain if m not in lite]
     last = None
-    for m in chain:  # try main model, then fallbacks when busy / out of quota / unavailable
+    now = time.time()
+    ready = [m for m in chain if EXHAUSTED.get(m, 0) < now] or chain
+    for m in ready:  # try main model, then fallbacks when busy / out of quota / unavailable
         for attempt in range(2):
             try:
                 return client.models.generate_content(model=m, contents=contents, config=cfg).text or ""
@@ -95,6 +105,8 @@ def call(contents, system, json_mode=False, temperature=0.2):
                 if e.code in (500, 503) and attempt == 0:
                     time.sleep(2)
                     continue
+                if e.code == 429:  # free-tier daily/minute quota used up: skip this model for a while
+                    EXHAUSTED[m] = time.time() + (1800 if "PerDay" in str(e) else 60)
                 if e.code in (404, 429, 500, 503):
                     break
                 raise HTTPException(502, f"AI error: {e.message}")
@@ -112,8 +124,9 @@ Given the user's question (often Thai) and optional photo (machine screen, alarm
 
 ANSWER_SYS = """You are a dialysis-machine manual assistant for a hemodialysis unit's nurses and biomedical technicians.
 Rules:
-- Answer ONLY from the provided manual excerpts. Cite every fact with [n] matching the excerpt numbers.
-- If the excerpts don't contain the answer, say clearly in Thai that it was not found in the manuals and suggest what to search or who to contact (biomedical engineer / Fresenius service). Never guess values, settings, or procedures.
+- Answer ONLY from the provided manual excerpts and field cases. Cite manual facts with [n] and field cases with [C1], [C2]...
+- Field cases are real repair notes recorded by this unit's technicians (NOT from the manufacturer). Use only cases that match the question (same alarm/symptom/device). When used, put them in a separate section titled "🔧 จากประสบการณ์หน้างาน (ไม่ใช่ข้อมูลจาก manual)" listing the likely causes/fixes in the order to check, with who recorded them. Keep manual-based info first.
+- If neither the excerpts nor the cases contain the answer, say clearly in Thai that it was not found in the manuals and suggest what to search or who to contact (biomedical engineer / Fresenius service). Never guess values, settings, or procedures.
 - Reply in clear, correctly spelled Thai (never mix in Chinese or other scripts). Keep English for alarm messages, menu names, part names, and codes exactly as written in the manual.
 - Be practical: numbered steps, short. Mention which device/manual the info is for; if the excerpts are for a different model than asked, say so.
 - Patient safety: when relevant, remind to follow unit protocol and that service-level work requires trained/authorized staff."""
@@ -218,7 +231,8 @@ def answer_question(question, devices, history, img_part):
     q_for_plan = (f"Earlier conversation:\n{hist_txt}\n\n" if hist_txt else "") + \
                  f"User-selected device filter: {chosen or 'none'}\nQuestion: {question or '(photo only)'}"
     plan_raw = call([p for p in (img_part, q_for_plan) if p],
-                    PLAN_SYS.format(devices=", ".join(searcher.devices)), json_mode=True, temperature=0)
+                    PLAN_SYS.format(devices=", ".join(searcher.devices)), json_mode=True, temperature=0,
+                    light=True)
     try:
         plan = json.loads(plan_raw)
     except Exception:
@@ -228,19 +242,58 @@ def answer_question(question, devices, history, img_part):
     hits = searcher.search(queries, devs, k=8)
     if devs and len(hits) < 3:
         hits += searcher.search(queries, None, k=4)
+    field = cases.search(queries, devs, k=4)
 
     # 2) answer grounded on excerpts
     ctx = "\n\n".join(f"[{i+1}] {h['device']} — {h['doc_type']} — page {h['page']}\n{h['text']}"
                       for i, h in enumerate(hits))
+    cctx = "\n\n".join(
+        f"[C{i+1}] device: {c['device'] or '-'} | code/alarm: {c['code'] or '-'} | recorded by {c['author'] or '-'} on {c['created']}\n"
+        f"symptom: {c['symptom']}\ncause found: {c['cause']}\nfix: {c['fix']}\nparts: {c['parts'] or '-'}"
+        for i, c in enumerate(field)) or "(none)"
     prompt = (f"Earlier conversation:\n{hist_txt}\n\n" if hist_txt else "") + \
         (f"Text/codes seen in the user's photo: {plan.get('seen_in_image')}\n" if img_part else "") + \
-        f"Question: {question or 'ช่วยอธิบายสิ่งที่เห็นในรูปนี้และวิธีแก้ไขตาม manual'}\n\nManual excerpts:\n{ctx}"
+        f"Question: {question or 'ช่วยอธิบายสิ่งที่เห็นในรูปนี้และวิธีแก้ไขตาม manual'}\n\nManual excerpts:\n{ctx}\n\nField cases from this unit:\n{cctx}"
     answer = call([p for p in (img_part, prompt) if p], ANSWER_SYS)
 
     sources = [{"n": i + 1, "device": h["device"], "doc_type": h["doc_type"], "file": h["file"],
                 "page": h["page"], "snippet": h["text"][:300]} for i, h in enumerate(hits)]
     return {"answer": answer, "sources": sources, "devices_used": devs,
+            "cases": [{"n": f"C{i+1}", **c} for i, c in enumerate(field)],
             "seen_in_image": plan.get("seen_in_image", "")}
+
+
+KW_SYS = """Write English search keywords for a dialysis-machine repair note (often in Thai).
+Output one line: alarm codes/messages, English technical terms for the symptom, cause, part names and fix,
+as a service manual would phrase them (e.g. "F02 positive pressure test failed, O-ring dialysate connector red blue coupling worn, pressure transducer defective")."""
+
+
+@app.get("/api/cases")
+def list_cases(request: Request, q: str = ""):
+    need_auth(request)
+    return {"cases": cases.list(q.strip())}
+
+
+@app.post("/api/cases")
+def add_case(request: Request, device: str = Form(""), code: str = Form(""), symptom: str = Form(""),
+             cause: str = Form(""), fix: str = Form(""), parts: str = Form(""), author: str = Form("")):
+    need_auth(request)
+    f = dict(device=device, code=code, symptom=symptom, cause=cause, fix=fix, parts=parts, author=author)
+    if not (code.strip() or symptom.strip()) or not (cause.strip() or fix.strip()):
+        raise HTTPException(400, "กรอกอย่างน้อย: code หรืออาการ และ สาเหตุ หรือวิธีแก้")
+    try:
+        kw = call([json.dumps(f, ensure_ascii=False)], KW_SYS, temperature=0, light=True)
+    except HTTPException:
+        kw = ""  # still save; codes + Thai text remain searchable by exact match
+    return {"case": cases.add(f, kw.strip())}
+
+
+@app.delete("/api/cases/{cid}")
+def delete_case(cid: str, request: Request):
+    need_auth(request)
+    if not cases.delete(cid):
+        raise HTTPException(404, "ไม่พบเคส")
+    return {"ok": True}
 
 
 def safe_pdf(file: str) -> Path:
