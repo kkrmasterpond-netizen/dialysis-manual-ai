@@ -1,72 +1,60 @@
-"""Deploy / update the cloud version on Hugging Face Spaces.
+"""Update the cloud version (https://dialysis-manual-ai.onrender.com).
 
-  .venv/Scripts/python deploy.py           # first deploy or full update (code + manuals + index)
-  .venv/Scripts/python deploy.py --code    # code only
+  .venv/Scripts/python deploy.py          # upload manuals+index to private HF dataset, push code, redeploy
+  .venv/Scripts/python deploy.py --code   # code only (push to GitHub + redeploy)
 
-Needs HF_TOKEN (write) in .env. Manuals/index go to a PRIVATE dataset repo;
-the Space itself holds only code. Secrets are set as Space secrets.
+Needs in .env: HF_TOKEN, GITHUB_TOKEN, RENDER_API_KEY.
+Render does NOT auto-deploy (public repo without the Render GitHub app), so this script triggers it.
 """
-import os
+import base64
+import json
+import subprocess
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
-from dotenv import load_dotenv
-from huggingface_hub import HfApi
+from dotenv import dotenv_values
 
 ROOT = Path(__file__).parent
-load_dotenv(ROOT / ".env")
-TOKEN = os.environ["HF_TOKEN"].strip()
-SPACE_NAME = os.environ.get("HF_SPACE_NAME", "dialysis-manual")
-DATA_NAME = os.environ.get("HF_DATA_NAME", "dialysis-manual-data")
+E = {k: (v or "").strip() for k, v in dotenv_values(ROOT / ".env").items()}
+DATA_REPO = "pondv/dialysis-manual-data"
+GIT_URL = "https://github.com/kkrmasterpond-netizen/dialysis-manual-ai.git"
+SERVICE = "srv-dcdp2tq9lscs73fmes5g"
+CODE = ["app.py", "search.py", "static", "requirements.txt", "Dockerfile", ".gitignore",
+        "README.md", "ingest.py", "deploy.py", "start.py", "start.bat"]
 
-api = HfApi(token=TOKEN)
-user = api.whoami()["name"]
-space, data = f"{user}/{SPACE_NAME}", f"{user}/{DATA_NAME}"
-code_only = "--code" in sys.argv
 
-if not code_only:
-    api.create_repo(data, repo_type="dataset", private=True, exist_ok=True)
-    api.update_repo_settings(data, repo_type="dataset", private=True)
-    print("uploading manuals + index ->", data, "(private)")
-    api.upload_folder(repo_id=data, repo_type="dataset", folder_path=str(ROOT),
-                      allow_patterns=["manuals/**", "index/**", "manifest.json"],
-                      delete_patterns=["manuals/**", "index/**"],
-                      commit_message="update manuals/index")
+def render(method, path, body=None):
+    req = urllib.request.Request(f"https://api.render.com/v1{path}",
+                                 json.dumps(body).encode() if body is not None else None,
+                                 {"Authorization": "Bearer " + E["RENDER_API_KEY"], "Accept": "application/json",
+                                  "Content-Type": "application/json"}, method=method)
+    return json.load(urllib.request.urlopen(req))
 
-api.create_repo(space, repo_type="space", space_sdk="docker", private=False, exist_ok=True)
-secrets = {
-    "GEMINI_API_KEY": os.environ["GEMINI_API_KEY"],
-    "APP_PASSWORD_HASH": os.environ["APP_PASSWORD_HASH"],
-    "SESSION_SECRET": os.environ["SESSION_SECRET"],
-    "HF_TOKEN": TOKEN,
-}
-for k, v in secrets.items():
-    api.add_space_secret(space, k, v.strip())
-variables = {"DATA_REPO": data,
-             "GEMINI_MODEL": os.environ.get("GEMINI_MODEL", ""),
-             "GEMINI_FALLBACK": os.environ.get("GEMINI_FALLBACK", "")}
-for k, v in variables.items():
-    api.add_space_variable(space, k, v or " ")
 
-readme = f"""---
-title: Dialysis Manual AI
-emoji: 🩺
-colorFrom: blue
-colorTo: green
-sdk: docker
-app_port: 7860
-pinned: false
----
-Private tool. Password required.
-"""
-api.upload_file(path_or_fileobj=readme.encode(), path_in_repo="README.md", repo_id=space, repo_type="space")
-api.upload_folder(repo_id=space, repo_type="space", folder_path=str(ROOT),
-                  allow_patterns=["app.py", "search.py", "requirements.txt", "Dockerfile", "static/*"],
-                  commit_message="deploy app")
-if not code_only:
-    api.restart_space(space, factory_reboot=True)
+if "--code" not in sys.argv:
+    from huggingface_hub import HfApi
+    print("1) uploading manuals + index -> HF dataset (private)")
+    HfApi(token=E["HF_TOKEN"]).upload_folder(
+        repo_id=DATA_REPO, repo_type="dataset", folder_path=str(ROOT),
+        allow_patterns=["manuals/**", "index/**", "manifest.json"],
+        delete_patterns=["manuals/**", "index/**"], commit_message="update manuals/index")
 
-host = f"https://{user}-{SPACE_NAME}.hf.space".lower().replace("_", "-")
-(ROOT / "cloud_url.txt").write_text(host, encoding="utf-8")
-print("Space:", f"https://huggingface.co/spaces/{space}")
-print("URL  :", host)
+print("2) pushing code -> GitHub")
+subprocess.run(["git", "add", *CODE], cwd=ROOT)
+subprocess.run(["git", "-c", "user.name=pondv", "-c", "user.email=kkrmasterpond@gmail.com",
+                "commit", "-qm", "update"], cwd=ROOT)
+auth = base64.b64encode(f"x-access-token:{E['GITHUB_TOKEN']}".encode()).decode()
+subprocess.run(["git", "-c", f"http.extraHeader=Authorization: Basic {auth}", "push", "-q", GIT_URL, "main"],
+               cwd=ROOT, check=True)
+
+print("3) redeploying on Render (~2-3 min)")
+dep = render("POST", f"/services/{SERVICE}/deploys", {"clearCache": "do_not_clear"})
+for _ in range(60):
+    time.sleep(15)
+    st = render("GET", f"/services/{SERVICE}/deploys/{dep['id']}")["status"]
+    print("   ", st)
+    if st in ("live", "build_failed", "update_failed", "canceled", "deactivated"):
+        break
+print("done -> https://dialysis-manual-ai.onrender.com")
