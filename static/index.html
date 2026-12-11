@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="th"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>คู่มือเครื่องไตเทียม AI</title>
+<style>
+:root{--pri:#0b7fab;--bg:#eef4f8;--card:#fff;--mut:#667}
+*{box-sizing:border-box}
+body{font-family:system-ui,"Noto Sans Thai",sans-serif;background:var(--bg);margin:0;color:#1d2a33}
+header{background:#0b5c7a;color:#fff;padding:10px 16px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;flex:1}header a{color:#cfe8f3;font-size:13px}
+main{max-width:860px;margin:0 auto;padding:12px 12px 210px}
+.filters{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}
+.chip{border:1px solid #b9cfdb;background:#fff;border-radius:16px;padding:5px 11px;font-size:13px;cursor:pointer;user-select:none}
+.chip.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+.msg{background:var(--card);border-radius:12px;padding:12px 14px;margin:10px 0;box-shadow:0 1px 4px #0001;line-height:1.6}
+.msg.user{background:#dff0f8;margin-left:15%}
+.msg.user img{max-width:180px;border-radius:8px;display:block;margin-top:6px}
+.msg .ans h3{font-size:15px;margin:10px 0 4px}.msg .ans ul,.msg .ans ol{padding-left:22px;margin:4px 0}
+.cite{background:#e3f1f8;color:var(--pri);border-radius:4px;padding:0 4px;font-size:12px;cursor:pointer;text-decoration:none}
+.seen{font-size:12px;color:var(--mut);margin-bottom:6px}
+.srcs{margin-top:10px;border-top:1px solid #e4ecf1;padding-top:8px}
+.srcs summary{cursor:pointer;color:var(--mut);font-size:13px}
+.src{display:flex;gap:10px;padding:8px 0;border-bottom:1px dashed #e4ecf1;font-size:13px}
+.src img{width:110px;border:1px solid #dde;border-radius:4px;cursor:zoom-in;flex-shrink:0;background:#f6f6f6;min-height:60px}
+.src b{color:#0b5c7a}.src .snip{color:var(--mut);font-size:12px;margin-top:3px;max-height:4.5em;overflow:hidden}
+.src a{color:var(--pri)}
+.empty{color:var(--mut);text-align:center;padding:30px 10px;font-size:14px;line-height:1.8}
+footer{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #d7e2e9;padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+.bar{max-width:860px;margin:0 auto}
+#preview{display:none;align-items:center;gap:8px;margin-bottom:6px;font-size:13px;color:var(--mut)}
+#preview img{height:56px;border-radius:6px}
+.row{display:flex;gap:6px;align-items:flex-end}
+textarea{flex:1;font:inherit;font-size:16px;padding:10px;border:1px solid #c6d5df;border-radius:10px;resize:none;min-height:46px;max-height:140px}
+.btn{border:0;border-radius:10px;height:46px;min-width:46px;font-size:20px;cursor:pointer;background:#e3f1f8}
+#send{background:var(--pri);color:#fff;font-size:15px;padding:0 16px}
+#send:disabled{opacity:.5}
+.dots::after{content:'กำลังค้น manual และเรียบเรียงคำตอบ';animation:d 1.2s infinite}
+@keyframes d{50%{opacity:.4}}
+.warn{font-size:11px;color:#8a6d3b;text-align:center;margin-top:5px}
+#zoom{position:fixed;inset:0;background:#000c;display:none;z-index:20;overflow:auto;text-align:center}
+#zoom img{max-width:100%;margin:20px auto;background:#fff}
+#zoom .x{position:fixed;top:10px;right:16px;color:#fff;font-size:30px;cursor:pointer}
+</style></head><body>
+<header><h1>🩺 คู่มือเครื่องไตเทียม AI</h1><a href="/logout">ออกจากระบบ</a></header>
+<main>
+  <div class="filters" id="filters"><span style="font-size:13px;color:#667;align-self:center">รุ่นเครื่อง:</span></div>
+  <div id="chat"><div class="empty">พิมพ์คำถาม หรือถ่ายรูปหน้าจอ / alarm / ชิ้นส่วนเครื่อง<br>เช่น <i>"5008 ขึ้น alarm TMP upper limit แก้ยังไง"</i><br><i>"วิธี calibrate conductivity 4008S"</i><br>เลือกรุ่นเครื่องด้านบนเพื่อให้ค้นได้ตรงขึ้น (ไม่เลือก = ค้นทุกเล่ม)</div></div>
+</main>
+<footer><div class="bar">
+  <div id="preview"><img id="pimg"><span>แนบรูปแล้ว</span><button class="btn" style="height:30px;font-size:14px" onclick="clearImg()">✕</button></div>
+  <div class="row">
+    <button class="btn" title="ถ่ายรูป" onclick="cam.click()">📷</button>
+    <button class="btn" title="เลือกรูป" onclick="gal.click()">🖼️</button>
+    <textarea id="q" rows="1" placeholder="ถามเกี่ยวกับเครื่องไตเทียม..."></textarea>
+    <button class="btn" id="send" onclick="ask()">ถาม</button>
+  </div>
+  <div class="warn">คำตอบจาก AI อาจผิดพลาด ตรวจสอบกับหน้า manual ที่อ้างอิงทุกครั้ง • ห้ามถ่ายรูปที่มีข้อมูลผู้ป่วย</div>
+  <input type="file" id="cam" accept="image/*" capture="environment" hidden>
+  <input type="file" id="gal" accept="image/*" hidden>
+</div></footer>
+<div id="zoom" onclick="this.style.display='none'"><span class="x">✕</span><img id="zimg"></div>
+<script>
+let imgBlob=null, selected=new Set(), chatHist=[];
+const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+fetch('/api/devices').then(r=>{if(r.status==401)location='/login';return r.json()}).then(d=>{
+  d.devices.forEach(dev=>{const c=document.createElement('span');c.className='chip';c.textContent=dev;
+    c.onclick=()=>{selected.has(dev)?selected.delete(dev):selected.add(dev);c.classList.toggle('on')};filters.appendChild(c)})});
+
+async function resize(file){
+  const bmp=await createImageBitmap(file);const m=1600,s=Math.min(1,m/Math.max(bmp.width,bmp.height));
+  const cv=document.createElement('canvas');cv.width=bmp.width*s;cv.height=bmp.height*s;
+  cv.getContext('2d').drawImage(bmp,0,0,cv.width,cv.height);
+  return new Promise(r=>cv.toBlob(r,'image/jpeg',0.85));
+}
+for(const inp of [cam,gal]) inp.onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  imgBlob=await resize(f);pimg.src=URL.createObjectURL(imgBlob);preview.style.display='flex';inp.value=''};
+function clearImg(){imgBlob=null;preview.style.display='none'}
+q.addEventListener('input',()=>{q.style.height='auto';q.style.height=q.scrollHeight+'px'});
+q.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&window.innerWidth>700){e.preventDefault();ask()}});
+
+function md(t){
+  let h=esc(t);
+  h=h.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^#{1,4} (.+)$/gm,'<h3>$1</h3>');
+  h=h.replace(/`([^`\n]+)`/g,'<code style="background:#f0f4f7;padding:0 3px;border-radius:3px">$1</code>').replace(/^\s*(---|\*\*\*)\s*$/gm,'<hr style="border:0;border-top:1px solid #e4ecf1">');
+  h=h.replace(/\[(\d+)\s*[-–]\s*(\d+)\]/g,(m,a,b)=>'['+Array.from({length:Math.max(0,b-a+1)},(_,i)=>+a+i).join(',')+']').replace(/\](\s*,\s*)\[(?=\d)/g,',');
+  h=h.replace(/((?:^\s*[-*] .+\n?)+)/gm,m=>'<ul>'+m.trim().split('\n').map(l=>'<li>'+l.replace(/^\s*[-*] /,'')+'</li>').join('')+'</ul>');
+  h=h.replace(/((?:^\s*\d+\. .+\n?)+)/gm,m=>'<ol>'+m.trim().split('\n').map(l=>'<li>'+l.replace(/^\s*\d+\. /,'')+'</li>').join('')+'</ol>');
+  h=h.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g,(m,g)=>g.split(',').map(n=>`<a class="cite" data-n="${n.trim()}">${n.trim()}</a>`).join(' '));
+  return h.replace(/\n/g,'<br>').replace(/<br>(<\/?(ul|ol|li|h3))/g,'$1').replace(/(<\/(ul|ol|h3)>)<br>/g,'$1');
+}
+function add(html,cls){chat.querySelector('.empty')?.remove();const d=document.createElement('div');d.className='msg '+cls;d.innerHTML=html;chat.appendChild(d);d.scrollIntoView({behavior:'smooth',block:'start'});return d}
+function zoomPage(src){zimg.src=src;zoom.style.display='block'}
+
+async function ask(){
+  const text=q.value.trim();if(!text&&!imgBlob)return;
+  add(esc(text||'(ส่งรูป)')+(imgBlob?`<img src="${pimg.src}">`:''),'user');
+  const fd=new FormData();fd.append('question',text);fd.append('devices',JSON.stringify([...selected]));
+  fd.append('history',JSON.stringify(chatHist));if(imgBlob)fd.append('image',imgBlob,'photo.jpg');
+  q.value='';q.style.height='auto';clearImg();send.disabled=true;
+  const box=add('<span class="dots"></span>','bot');
+  try{
+    const r=await fetch('/api/ask',{method:'POST',body:fd});
+    if(r.status==401){location='/login';return}
+    const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
+    const id='m'+Date.now();
+    let h=(d.seen_in_image?`<div class="seen">🔍 อ่านจากรูป: ${esc(d.seen_in_image)}</div>`:'')+`<div class="ans">${md(d.answer)}</div>`;
+    h+=`<details class="srcs" id="${id}"><summary>📄 หน้า manual ที่ใช้อ้างอิง (${d.sources.length})${d.devices_used.length?' • '+esc(d.devices_used.join(', ')):''}</summary>`+
+      d.sources.map(s=>{const f=encodeURI(s.file);const pg=`/page/${s.page}/${f}`;
+        return `<div class="src" id="${id}-${s.n}"><img loading="lazy" src="${pg}" onclick="zoomPage('${pg}')"><div><b>[${s.n}] ${esc(s.device)}</b> — ${esc(s.doc_type)} — หน้า ${s.page}<br>
+        <a href="/pdf/${f}#page=${s.page}" target="_blank">เปิด PDF หน้านี้ ↗</a><div class="snip">${esc(s.snippet)}</div></div></div>`}).join('')+'</details>';
+    box.innerHTML=h;
+    box.querySelectorAll('.cite').forEach(a=>a.onclick=()=>{const det=document.getElementById(id);det.open=true;
+      document.getElementById(id+'-'+a.dataset.n)?.scrollIntoView({behavior:'smooth',block:'center'})});
+    chatHist.push({role:'user',text:text||'(photo)'},{role:'assistant',text:d.answer});chatHist=chatHist.slice(-6);
+  }catch(e){box.innerHTML='⚠️ '+esc(String(e.message||e))}
+  send.disabled=false;
+}
+</script>
+</body></html>

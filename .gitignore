@@ -1,0 +1,8 @@
+.env
+.venv/
+index/
+manuals/
+__pycache__/
+*.txt
+!requirements.txt
+manifest.json

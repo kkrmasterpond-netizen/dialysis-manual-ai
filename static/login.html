@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="th"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>เข้าสู่ระบบ — คู่มือเครื่องไตเทียม</title>
+<style>
+body{font-family:system-ui,"Noto Sans Thai",sans-serif;background:#eef4f8;display:grid;place-items:center;min-height:100vh;margin:0}
+form{background:#fff;padding:32px 28px;border-radius:14px;box-shadow:0 6px 24px #0001;width:min(340px,88vw)}
+h1{font-size:20px;margin:0 0 4px;color:#0b5c7a}p{color:#667;margin:0 0 20px;font-size:14px}
+input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border:1px solid #ccd;border-radius:8px}
+button{width:100%;margin-top:14px;padding:12px;font-size:16px;background:#0b7fab;color:#fff;border:0;border-radius:8px;cursor:pointer}
+.err{color:#c0392b;font-size:14px;margin-top:10px;min-height:1em}
+</style></head><body>
+<form method="post" action="/login">
+  <h1>🩺 คู่มือเครื่องไตเทียม</h1>
+  <p>AI ผู้ช่วยค้นข้อมูลจาก Manual</p>
+  <input type="password" name="password" placeholder="รหัสผ่าน" autofocus required autocomplete="current-password">
+  <button type="submit">เข้าสู่ระบบ</button>
+  <div class="err" id="err"></div>
+</form>
+<script>
+const e=new URLSearchParams(location.search).get('e');
+if(e==='1')err.textContent='รหัสผ่านไม่ถูกต้อง';
+if(e==='locked')err.textContent='ใส่รหัสผิดหลายครั้ง กรุณารอ 15 นาที';
+</script>
+</body></html>
